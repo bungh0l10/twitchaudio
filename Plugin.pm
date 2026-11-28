@@ -758,7 +758,15 @@ sub _buildFollowedMenu {
                     return $cb->({ items => [{ type => 'text', name => cstring($client,
                         $error->{type} eq 'auth' ? 'PLUGIN_TWITCH_LOGIN_REQUIRED' : 'PLUGIN_TWITCH_SERVICE_IMPACT') }] });
                 }
-                my @items = map { _buildChannelListItem($client, $_->{login}, $_) } @{ $data->{items} };
+                my @items = map {
+                    if ($live_only) {
+                        my $channel = _buildChannelData($client, $_);
+                        _cache_live_metadata($channel);
+                        _buildChannelUiItem($channel, undef, $client);
+                    } else {
+                        _buildChannelListItem($client, $_->{login}, $_);
+                    }
+                } @{ $data->{items} };
                 push @items, _buildFollowedMenu($client, $live_only, $data->{cursor}) if $data->{cursor};
                 push @items, { type => 'text', name => cstring($client, 'PLUGIN_TWITCH_NO_FOLLOWED') } unless @items;
                 $cb->({ items => \@items });

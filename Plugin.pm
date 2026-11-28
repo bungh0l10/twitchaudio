@@ -561,13 +561,13 @@ sub _vod_items {
 sub _buildVodMenuItem {
     my ($login, $channel, $title, $type, $context) = @_;
 
-    my $cover = $channel->{cover};
-
     return {
         name  => $title,
         type  => 'link',
-        icon  => $cover,
-        image => $cover,
+        # XMLBrowser otherwise selects icon_list for the stream's second line.
+        # Jive fills missing artwork in that style with a default album cover.
+        # text_list keeps navigation rows plain while retaining real artwork.
+        style => 'text_list',
         forceRefresh => 1,
 
         url => sub {

@@ -142,11 +142,6 @@ sub close {
     return;
 }
 
-sub position {
-    my ($self) = @_;
-    return $self->{position} || 0;
-}
-
 sub set_playback_position {
     my ($self, $position) = @_;
     return unless $self->{is_vod}
@@ -380,7 +375,6 @@ sub _apply_playlist {
                     if $new[0]{initial_fraction} > 1;
             }
             $self->{on_seek}->($self->{seek_time});
-            $self->{position} = $self->{seek_time};
             $self->{log}->info(sprintf(
                 'Twitch HLS VOD seek: %.1f s -> segment at %.1f s',
                 $self->{seek_time}, $target->{start_time},
@@ -725,8 +719,6 @@ sub read {
     {
         my $segment = $self->{segments}[0];
         if (!length($segment->{aac})) {
-            $self->{position} = ($segment->{start_time} || 0)
-                + ($segment->{duration} || 0);
             shift @{ $self->{segments} };
             next;
         }
@@ -734,11 +726,6 @@ sub read {
         my $offset = $segment->{offset} || 0;
         my $bytes = substr($segment->{aac}, $offset, $max_bytes);
         $segment->{offset} = $offset + length($bytes);
-        if (length($segment->{aac})) {
-            $self->{position} = ($segment->{start_time} || 0)
-                + ($segment->{duration} || 0)
-                    * $segment->{offset} / length($segment->{aac});
-        }
         shift @{ $self->{segments} }
             if $segment->{offset} >= length($segment->{aac});
         $self->_fetch_segments;

@@ -29,6 +29,7 @@ sub init {
         helix_metadata => 1,
         oauth_account => '',
         show_local_channels => 1,
+        show_local_channels_live => 1,
         show_followed => 1,
         show_followed_live => 1,
         saved_channels => [],
@@ -44,7 +45,7 @@ sub init {
         $prefs->setValidate(sub { defined $_[1] && $_[1] =~ /^(?:inherit|none|default|a[0-9]+|)$/ }, 'oauth_account');
         $prefs->setValidate(sub { defined $_[1] && $_[1] =~ /^(?:inherit|graphql|helix)$/ }, 'metadata_source');
         $prefs->setValidate(sub { defined $_[1] && $_[1] =~ /^(?:inherit|0|1)$/ },
-            qw(show_local_channels show_followed show_followed_live));
+            qw(show_local_channels show_local_channels_live show_followed show_followed_live));
         $prefs->setValidate({ validator => 'intlimit', low => 0, high => 1 },
             'use_personal_channels');
         # Also handle changes made through LMS's playerpref command.
@@ -159,6 +160,7 @@ sub initialize_player {
     $prefs->client($client)->init({
         oauth_account => 'inherit', metadata_source => 'inherit',
         show_local_channels => 'inherit', show_followed => 'inherit', show_followed_live => 'inherit',
+        show_local_channels_live => 'inherit',
         use_personal_channels => 0,
     }) if $client;
 }

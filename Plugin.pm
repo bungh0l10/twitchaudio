@@ -429,6 +429,8 @@ sub handleFeed {
     $cb->({
         items => [
             _buildMainMenu($client),
+            (Plugins::Twitch::Config::menu_visible('show_local_channels_live', $client)
+                ? (_buildSavedChannelsLiveMenu($client)) : ()),
             (Plugins::Twitch::Config::menu_visible('show_local_channels', $client)
                 ? (_buildSavedChannelsMenu($client)) : ()),
             (Plugins::Twitch::OAuth::connected(Plugins::Twitch::Config::account_id($client))
@@ -670,6 +672,50 @@ sub _buildSavedChannelsMenu {
             }
 
             return _loadSavedChannelItems($client, \@channels, $cb);
+        },
+    };
+}
+
+sub _buildSavedChannelsLiveMenu {
+    my ($client) = @_;
+
+    return {
+        name => cstring($client, 'PLUGIN_TWITCH_MY_CHANNELS_LIVE')
+            . (Plugins::Twitch::Config::use_personal_channels($client)
+                ? " \x{b7} " . $client->name
+                : ''),
+        type => 'link',
+        forceRefresh => 1,
+        url => sub {
+            my ($client, $cb) = @_;
+            my @channels = @{ Plugins::Twitch::Config::saved_channels($client) };
+            return $cb->({items => [{type => 'text',
+                name => cstring($client, 'PLUGIN_TWITCH_NO_SAVED_CHANNELS')}]})
+                unless @channels;
+
+            # Ask the metadata provider for live status; the artwork cache used
+            # by the regular channel list does not establish whether a channel is live.
+            Plugins::Twitch::API::getChannels(\@channels, sub {
+                my ($data, $error) = @_;
+                my @items;
+                my $incomplete = $error ? 1 : 0;
+                for my $login (@channels) {
+                    my $user = $data && $data->{$login};
+                    unless ($user && defined $user->{is_live}) {
+                        $incomplete = 1;
+                        next;
+                    }
+                    next unless $user->{is_live};
+                    my $channel = _buildChannelData($client, $user);
+                    _cache_live_metadata($channel);
+                    push @items, _buildChannelUiItem($channel, undef, $client);
+                }
+                push @items, _twitchServiceImpactUiItem($client) if $incomplete;
+                push @items, {type => 'text',
+                    name => cstring($client, 'PLUGIN_TWITCH_NO_SAVED_CHANNELS_LIVE')}
+                    unless @items;
+                $cb->({items => \@items});
+            }, $client);
         },
     };
 }

@@ -10,7 +10,7 @@ use Plugins::Twitch::Config ();
 use Plugins::Twitch::OAuth ();
 
 my $prefs = preferences('plugin.twitch');
-my @fields = qw(oauth_client_id oauth_account helix_metadata show_local_channels show_followed show_followed_live);
+my @fields = qw(oauth_client_id oauth_account helix_metadata show_local_channels show_local_channels_live show_followed show_followed_live);
 sub name { Slim::Web::HTTP::CSRF->protectName('PLUGIN_TWITCH_NAME') }
 sub page { Slim::Web::HTTP::CSRF->protectURI('plugins/twitch/settings/basic.html') }
 sub prefs { return ($prefs, @fields); }
@@ -91,8 +91,9 @@ sub beforeRender {
     $params->{twitch_auth_status_key} = 'PLUGIN_TWITCH_AUTH_' . uc($params->{twitch_auth}{status});
     $params->{twitch_default_name} = string('PLUGIN_TWITCH_NO_ACCOUNT');
     for my $a (@$accounts) { $params->{twitch_default_name} = $a->{display_name} if $a->{is_default}; }
-    $params->{twitch_menus} = [map { +{key => $_->[0], title => $_->[1], requires_account => $_->[0] ne 'show_local_channels'} } (
+    $params->{twitch_menus} = [map { +{key => $_->[0], title => $_->[1], requires_account => $_->[0] =~ /^show_followed/ ? 1 : 0} } (
         ['show_local_channels', 'PLUGIN_TWITCH_MY_CHANNELS'],
+        ['show_local_channels_live', 'PLUGIN_TWITCH_MY_CHANNELS_LIVE'],
         ['show_followed', 'PLUGIN_TWITCH_FOLLOWED'],
         ['show_followed_live', 'PLUGIN_TWITCH_FOLLOWED_LIVE'],
     )];

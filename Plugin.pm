@@ -485,6 +485,7 @@ sub searchChannel {
 
 sub _searchChannelLogin {
     my ($client, $cb, $query, $context) = @_;
+    $context //= 'search_channel';
 
     Plugins::Twitch::API::getChannel($query, sub {
         my ($data, $api_error) = @_;
@@ -703,7 +704,7 @@ sub _buildChannelListItem {
         },
         url => sub {
             my ($client, $cb) = @_;
-            return _searchChannelLogin($client, $cb, $login, $is_saved ? 'saved_channel' : undef);
+            return _searchChannelLogin($client, $cb, $login, $is_saved ? 'saved_channel' : 'followed_channel');
         },
     };
     $item->{icon} = $item->{image} = $cover if defined $cover && length $cover;
@@ -855,6 +856,30 @@ sub _buildChannelUiItem {
         title           => $channel->{title},
         favorites_title => $channel->{title},
     };
+
+    # Channel menus show only the stream title/status; live lists still need
+    # the channel name as a separate line.
+    if ($context && ($context eq 'saved_channel' || $context eq 'followed_channel'
+            || $context eq 'search_channel')) {
+        $item->{name} = $channel->{title};
+        delete $item->{line1};
+        delete $item->{line2};
+    }
+
+    if ($context && ($context eq 'saved_channel' || $context eq 'followed_channel')) {
+        # Jive may map confirmation to playControl depending on the player's
+        # touch-to-play preference. Both routes should start this stream;
+        # leave the separate "more" action available for the + menu.
+        my $play_action = {
+            cmd => ['playlist', 'play', $item->{play}],
+            player => 0,
+            nextWindow => 'nowPlaying',
+        };
+        $item->{jive} = {
+            style => 'itemplay',
+            actions => { go => $play_action, playControl => $play_action },
+        };
+    }
 
     unless ($context && $context eq 'saved_channel') {
         $item->{itemActions} = {

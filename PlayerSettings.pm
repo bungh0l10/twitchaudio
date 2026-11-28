@@ -18,7 +18,7 @@ sub prefs {
     my ($class, $client) = @_;
     return unless $client;
     Plugins::Twitch::Config::initialize_player($client);
-    return ($prefs->client($client), qw(oauth_account metadata_source show_local_channels show_followed show_followed_live use_personal_channels));
+    return ($prefs->client($client), qw(oauth_account metadata_source show_local_channels show_local_channels_live show_followed show_followed_live use_personal_channels));
 }
 sub beforeRender {
     my ($class, $params, $client) = @_;

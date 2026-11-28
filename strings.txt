@@ -46,6 +46,14 @@ PLUGIN_TWITCH_MY_CHANNELS
 	DE	Meine Kanäle
 	EN	My channels
 
+PLUGIN_TWITCH_MY_CHANNELS_LIVE
+	DE	Meine Kanäle – jetzt live
+	EN	My channels – live now
+
+PLUGIN_TWITCH_NO_SAVED_CHANNELS_LIVE
+	DE	Zurzeit ist keiner meiner gespeicherten Kanäle live
+	EN	None of my saved channels are live right now
+
 PLUGIN_TWITCH_CHANNEL_LIST
 	DE	Meine Kanäle
 	EN	My channels

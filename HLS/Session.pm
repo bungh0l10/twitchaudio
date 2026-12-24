@@ -694,12 +694,15 @@ sub read {
     my ($self, $max_bytes) = @_;
     return '' if $self->{closed};
 
+    # Check a due live refresh before returning buffered audio.
+    $self->_fetch_playlist
+        if !$self->{is_vod}
+            && !$self->{complete}
+            && !$self->{playlist_request}
+            && time() >= $self->{next_playlist};
+
     if (!$self->{prebuffer_ready}) {
         $self->_fetch_segments;
-        $self->_fetch_playlist
-            if !$self->{complete}
-                && !$self->{playlist_request}
-                && time() >= $self->{next_playlist};
 
         my $buffered = $self->_buffered_seconds;
         return undef
@@ -733,8 +736,10 @@ sub read {
     }
 
     $self->_fetch_segments;
+    # Reloadable VOD/EVENT playlists retain their demand-driven refresh.
     $self->_fetch_playlist
-        if !$self->{complete}
+        if $self->{is_vod}
+            && !$self->{complete}
             && !$self->{playlist_request}
             && time() >= $self->{next_playlist};
 

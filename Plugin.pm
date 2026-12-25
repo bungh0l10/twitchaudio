@@ -429,6 +429,8 @@ sub handleFeed {
     $cb->({
         items => [
             _buildMainMenu($client),
+            (Plugins::Twitch::Config::menu_visible('show_local_channels_live', $client)
+                ? (_buildSavedChannelsLiveMenu($client)) : ()),
             (Plugins::Twitch::Config::menu_visible('show_local_channels', $client)
                 ? (_buildSavedChannelsMenu($client)) : ()),
             (Plugins::Twitch::OAuth::connected(Plugins::Twitch::Config::account_id($client))
@@ -485,6 +487,7 @@ sub searchChannel {
 
 sub _searchChannelLogin {
     my ($client, $cb, $query, $context) = @_;
+    $context //= 'search_channel';
 
     Plugins::Twitch::API::getChannel($query, sub {
         my ($data, $api_error) = @_;
@@ -561,13 +564,13 @@ sub _vod_items {
 sub _buildVodMenuItem {
     my ($login, $channel, $title, $type, $context) = @_;
 
-    my $cover = $channel->{cover};
-
     return {
         name  => $title,
         type  => 'link',
-        icon  => $cover,
-        image => $cover,
+        # XMLBrowser otherwise selects icon_list for the stream's second line.
+        # Jive fills missing artwork in that style with a default album cover.
+        # text_list keeps navigation rows plain while retaining real artwork.
+        style => 'text_list',
         forceRefresh => 1,
 
         url => sub {
@@ -673,6 +676,50 @@ sub _buildSavedChannelsMenu {
     };
 }
 
+sub _buildSavedChannelsLiveMenu {
+    my ($client) = @_;
+
+    return {
+        name => cstring($client, 'PLUGIN_TWITCH_MY_CHANNELS_LIVE')
+            . (Plugins::Twitch::Config::use_personal_channels($client)
+                ? " \x{b7} " . $client->name
+                : ''),
+        type => 'link',
+        forceRefresh => 1,
+        url => sub {
+            my ($client, $cb) = @_;
+            my @channels = @{ Plugins::Twitch::Config::saved_channels($client) };
+            return $cb->({items => [{type => 'text',
+                name => cstring($client, 'PLUGIN_TWITCH_NO_SAVED_CHANNELS')}]})
+                unless @channels;
+
+            # Ask the metadata provider for live status; the artwork cache used
+            # by the regular channel list does not establish whether a channel is live.
+            Plugins::Twitch::API::getChannels(\@channels, sub {
+                my ($data, $error) = @_;
+                my @items;
+                my $incomplete = $error ? 1 : 0;
+                for my $login (@channels) {
+                    my $user = $data && $data->{$login};
+                    unless ($user && defined $user->{is_live}) {
+                        $incomplete = 1;
+                        next;
+                    }
+                    next unless $user->{is_live};
+                    my $channel = _buildChannelData($client, $user);
+                    _cache_live_metadata($channel);
+                    push @items, _buildChannelUiItem($channel, undef, $client);
+                }
+                push @items, _twitchServiceImpactUiItem($client) if $incomplete;
+                push @items, {type => 'text',
+                    name => cstring($client, 'PLUGIN_TWITCH_NO_SAVED_CHANNELS_LIVE')}
+                    unless @items;
+                $cb->({items => \@items});
+            }, $client);
+        },
+    };
+}
+
 # Material displays the second line as HTML. Escape external titles and remove
 # line breaks so a Twitch title cannot inject markup or additional list lines.
 sub _list_text {
@@ -703,7 +750,7 @@ sub _buildChannelListItem {
         },
         url => sub {
             my ($client, $cb) = @_;
-            return _searchChannelLogin($client, $cb, $login, $is_saved ? 'saved_channel' : undef);
+            return _searchChannelLogin($client, $cb, $login, $is_saved ? 'saved_channel' : 'followed_channel');
         },
     };
     $item->{icon} = $item->{image} = $cover if defined $cover && length $cover;
@@ -758,7 +805,15 @@ sub _buildFollowedMenu {
                     return $cb->({ items => [{ type => 'text', name => cstring($client,
                         $error->{type} eq 'auth' ? 'PLUGIN_TWITCH_LOGIN_REQUIRED' : 'PLUGIN_TWITCH_SERVICE_IMPACT') }] });
                 }
-                my @items = map { _buildChannelListItem($client, $_->{login}, $_) } @{ $data->{items} };
+                my @items = map {
+                    if ($live_only) {
+                        my $channel = _buildChannelData($client, $_);
+                        _cache_live_metadata($channel);
+                        _buildChannelUiItem($channel, undef, $client);
+                    } else {
+                        _buildChannelListItem($client, $_->{login}, $_);
+                    }
+                } @{ $data->{items} };
                 push @items, _buildFollowedMenu($client, $live_only, $data->{cursor}) if $data->{cursor};
                 push @items, { type => 'text', name => cstring($client, 'PLUGIN_TWITCH_NO_FOLLOWED') } unless @items;
                 $cb->({ items => \@items });
@@ -847,6 +902,30 @@ sub _buildChannelUiItem {
         title           => $channel->{title},
         favorites_title => $channel->{title},
     };
+
+    # Channel menus show only the stream title/status; live lists still need
+    # the channel name as a separate line.
+    if ($context && ($context eq 'saved_channel' || $context eq 'followed_channel'
+            || $context eq 'search_channel')) {
+        $item->{name} = $channel->{title};
+        delete $item->{line1};
+        delete $item->{line2};
+    }
+
+    if ($context && ($context eq 'saved_channel' || $context eq 'followed_channel')) {
+        # Jive may map confirmation to playControl depending on the player's
+        # touch-to-play preference. Both routes should start this stream;
+        # leave the separate "more" action available for the + menu.
+        my $play_action = {
+            cmd => ['playlist', 'play', $item->{play}],
+            player => 0,
+            nextWindow => 'nowPlaying',
+        };
+        $item->{jive} = {
+            style => 'itemplay',
+            actions => { go => $play_action, playControl => $play_action },
+        };
+    }
 
     unless ($context && $context eq 'saved_channel') {
         $item->{itemActions} = {

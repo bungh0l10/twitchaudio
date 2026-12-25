@@ -142,11 +142,6 @@ sub close {
     return;
 }
 
-sub position {
-    my ($self) = @_;
-    return $self->{position} || 0;
-}
-
 sub set_playback_position {
     my ($self, $position) = @_;
     return unless $self->{is_vod}
@@ -380,7 +375,6 @@ sub _apply_playlist {
                     if $new[0]{initial_fraction} > 1;
             }
             $self->{on_seek}->($self->{seek_time});
-            $self->{position} = $self->{seek_time};
             $self->{log}->info(sprintf(
                 'Twitch HLS VOD seek: %.1f s -> segment at %.1f s',
                 $self->{seek_time}, $target->{start_time},
@@ -700,12 +694,15 @@ sub read {
     my ($self, $max_bytes) = @_;
     return '' if $self->{closed};
 
+    # Check a due live refresh before returning buffered audio.
+    $self->_fetch_playlist
+        if !$self->{is_vod}
+            && !$self->{complete}
+            && !$self->{playlist_request}
+            && time() >= $self->{next_playlist};
+
     if (!$self->{prebuffer_ready}) {
         $self->_fetch_segments;
-        $self->_fetch_playlist
-            if !$self->{complete}
-                && !$self->{playlist_request}
-                && time() >= $self->{next_playlist};
 
         my $buffered = $self->_buffered_seconds;
         return undef
@@ -725,8 +722,6 @@ sub read {
     {
         my $segment = $self->{segments}[0];
         if (!length($segment->{aac})) {
-            $self->{position} = ($segment->{start_time} || 0)
-                + ($segment->{duration} || 0);
             shift @{ $self->{segments} };
             next;
         }
@@ -734,11 +729,6 @@ sub read {
         my $offset = $segment->{offset} || 0;
         my $bytes = substr($segment->{aac}, $offset, $max_bytes);
         $segment->{offset} = $offset + length($bytes);
-        if (length($segment->{aac})) {
-            $self->{position} = ($segment->{start_time} || 0)
-                + ($segment->{duration} || 0)
-                    * $segment->{offset} / length($segment->{aac});
-        }
         shift @{ $self->{segments} }
             if $segment->{offset} >= length($segment->{aac});
         $self->_fetch_segments;
@@ -746,8 +736,10 @@ sub read {
     }
 
     $self->_fetch_segments;
+    # Reloadable VOD/EVENT playlists retain their demand-driven refresh.
     $self->_fetch_playlist
-        if !$self->{complete}
+        if $self->{is_vod}
+            && !$self->{complete}
             && !$self->{playlist_request}
             && time() >= $self->{next_playlist};
 

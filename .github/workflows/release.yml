@@ -136,20 +136,10 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.set-version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-
-          git add repo/repo.xml
-
-          if git diff --cached --quiet; then
-            printf '%s\n' "No changes to commit"
-          else
-            git commit -m "Update repo.xml for release ${VERSION}"
-            git push origin HEAD:main
-          fi
+          bash repo/commit-feed.sh main repo/repo.xml "Update repo.xml for release ${VERSION}"
 
       - name: Skip message (already released)
         if: steps.tag-check.outputs.exists == 'true'

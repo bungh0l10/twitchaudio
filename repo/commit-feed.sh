@@ -44,7 +44,7 @@ gh api graphql \
     mutation ($repository: String!, $branch: String!, $expectedHeadOid: GitObjectID!,
               $path: String!, $contents: Base64String!, $message: String!) {
       createCommitOnBranch(input: {
-        branch: {repositoryNameWithOwner: $repository, refName: $branch},
+        branch: {repositoryNameWithOwner: $repository, branchName: $branch},
         expectedHeadOid: $expectedHeadOid,
         message: {headline: $message},
         fileChanges: {additions: [{path: $path, contents: $contents}]}

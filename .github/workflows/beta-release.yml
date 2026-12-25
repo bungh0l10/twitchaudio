@@ -127,14 +127,7 @@ jobs:
         shell: bash
         env:
           BETA_VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add repo/beta.xml
-          if git diff --cached --quiet; then
-            printf '%s\n' "No changes to commit"
-          else
-            git commit -m "Update beta feed for ${BETA_VERSION}"
-            git push origin HEAD:develop
-          fi
+          bash repo/commit-feed.sh develop repo/beta.xml "Update beta feed for ${BETA_VERSION}"

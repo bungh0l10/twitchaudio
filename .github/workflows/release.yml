@@ -2,6 +2,18 @@ name: Stable Release
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Numeric plugin version, e.g. 0.0.6"
+        required: true
+        type: string
+      dry_run:
+        description: "Build preview artifacts without committing or publishing a release"
+        required: false
+        default: false
+        type: boolean
+
+run-name: "${{ inputs.dry_run && 'Dry run' || 'Release' }} ${{ inputs.version }}"
 
 permissions:
   contents: write
@@ -23,25 +35,20 @@ jobs:
           ref: ${{ github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set Version
+      - name: Validate release version
         id: set-version
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
 
-          if [[ ! -f install.xml ]]; then
-            printf '%s\n' "install.xml not found" >&2
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){2,}$ ]]; then
+            printf '%s\n' "version must contain only dot-separated numbers" >&2
             exit 1
           fi
 
-          version="$(grep -oP '(?<=<version>)[^<]+' install.xml || true)"
-
-          if [[ ! "${version}" =~ ^[0-9]+(\.[0-9]+){2,}$ ]]; then
-            printf '%s\n' "install.xml must contain a numeric, dot-separated version" >&2
-            exit 1
-          fi
-
-          printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
+          printf 'version=%s\n' "${VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Check if tag already exists
         id: tag-check
@@ -59,12 +66,73 @@ jobs:
             printf 'exists=false\n' >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Zip Repository
-        if: steps.tag-check.outputs.exists == 'false'
-        id: zip
+      - name: Install release tools
+        if: inputs.dry_run || steps.tag-check.outputs.exists == 'false'
         shell: bash
         run: |
           set -euo pipefail
+          sudo apt update
+          sudo apt install -y xmlstarlet
+
+      - name: Prepare release version
+        if: inputs.dry_run || steps.tag-check.outputs.exists == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ steps.set-version.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${DRY_RUN}" != true ]]; then
+            main_ref="$(git ls-remote --exit-code origin refs/heads/main)"
+            if [[ "${main_ref%%$'\t'*}" != "$(git rev-parse HEAD)" ]]; then
+              printf '%s\n' "main changed since this workflow started; start a new run" >&2
+              exit 1
+            fi
+          fi
+
+          if [[ "$(xmlstarlet sel -t -v 'count(/extension/version)' install.xml)" != 1 ]]; then
+            printf '%s\n' "install.xml must contain exactly one plugin version" >&2
+            exit 1
+          fi
+
+          current_version="$(xmlstarlet sel -t -v '/extension/version' install.xml)"
+          if [[ "${current_version}" != "${VERSION}" ]]; then
+            xmlstarlet ed -P -L -u '/extension/version' -v "${VERSION}" install.xml
+          fi
+
+      - name: Commit release version
+        if: ${{ !inputs.dry_run && steps.tag-check.outputs.exists == 'false' }}
+        id: release-commit
+        shell: bash
+        env:
+          VERSION: ${{ steps.set-version.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash repo/commit-feed.sh main install.xml "Set plugin version to ${VERSION}"
+
+      - name: Checkout release commit
+        if: ${{ !inputs.dry_run && steps.tag-check.outputs.exists == 'false' }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release-commit.outputs.commit_oid }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Zip Repository
+        if: inputs.dry_run || steps.tag-check.outputs.exists == 'false'
+        id: zip
+        shell: bash
+        env:
+          VERSION: ${{ steps.set-version.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$(xmlstarlet sel -t -v '/extension/version' install.xml)" != "${VERSION}" ]]; then
+            printf '%s\n' "install.xml does not contain the requested version" >&2
+            exit 1
+          fi
 
           rm -f TWITCH.zip
           git archive \
@@ -72,6 +140,11 @@ jobs:
             --format=zip \
             --output=TWITCH.zip \
             HEAD
+
+          if [[ "${DRY_RUN}" == true ]]; then
+            # The preview version exists only in this runner's working tree.
+            zip -q TWITCH.zip install.xml
+          fi
 
           archive_entries="$(unzip -Z1 TWITCH.zip)"
 
@@ -91,37 +164,12 @@ jobs:
 
           printf '%s\n' "${archive_entries}"
 
-      - name: Setup Perl
-        if: steps.tag-check.outputs.exists == 'false'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          sudo apt update
-          sudo apt install -y \
-            libxml-simple-perl \
-            libdigest-sha-perl
-
-      - name: Update SHA and Version in repo.xml
-        if: steps.tag-check.outputs.exists == 'false'
-        id: tag
-        shell: bash
-        env:
-          VERSION: ${{ steps.set-version.outputs.version }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-
-          url="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
-
-          perl repo/release.pl repo/repo.xml "${VERSION}" TWITCH.zip "${url}"
-
       - name: Create Release
-        if: steps.tag-check.outputs.exists == 'false'
+        if: ${{ !inputs.dry_run && steps.tag-check.outputs.exists == 'false' }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.set-version.outputs.version }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.release-commit.outputs.commit_oid }}
           name: Version ${{ steps.set-version.outputs.version }}
           body: TWITCH plugin release
           draft: false
@@ -131,8 +179,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Update SHA and Version in repo.xml
+        if: inputs.dry_run || steps.tag-check.outputs.exists == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ steps.set-version.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          url="https://github.com/${REPOSITORY}/releases/download/${VERSION}"
+          bash repo/release.sh repo/repo.xml "${VERSION}" TWITCH.zip "${url}"
+
       - name: Update Repository
-        if: steps.tag-check.outputs.exists == 'false'
+        if: ${{ !inputs.dry_run && steps.tag-check.outputs.exists == 'false' }}
         shell: bash
         env:
           VERSION: ${{ steps.set-version.outputs.version }}
@@ -141,8 +200,36 @@ jobs:
           set -euo pipefail
           bash repo/commit-feed.sh main repo/repo.xml "Update repo.xml for release ${VERSION}"
 
+      - name: Upload preview artifacts
+        if: inputs.dry_run
+        id: preview
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-preview-${{ steps.set-version.outputs.version }}-${{ github.run_attempt }}
+          path: |
+            TWITCH.zip
+            install.xml
+            repo/repo.xml
+          if-no-files-found: error
+
+      - name: Summarize dry run
+        if: inputs.dry_run
+        shell: bash
+        env:
+          VERSION: ${{ steps.set-version.outputs.version }}
+          ARTIFACT_URL: ${{ steps.preview.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          {
+            printf '## Release preview %s\n\n' "${VERSION}"
+            printf '%s\n\n' 'No commits, tags, or releases were published.'
+            printf '[Download preview artifacts](%s)\n\n' "${ARTIFACT_URL}"
+            printf '%s\n\n' 'Includes TWITCH.zip, install.xml, and repo/repo.xml.'
+            printf '%s\n' 'The feed download URL is a preview; it may be unavailable or refer to an existing release.'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Skip message (already released)
-        if: steps.tag-check.outputs.exists == 'true'
+        if: ${{ !inputs.dry_run && steps.tag-check.outputs.exists == 'true' }}
         shell: bash
         run: |
           printf '%s\n' "Release already exists - skipping all steps"
